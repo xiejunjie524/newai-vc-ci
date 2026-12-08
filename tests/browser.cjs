@@ -1,0 +1,92 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {chromium} = require('playwright');
+const base = (process.env.TEST_URL || 'http://127.0.0.1:8892').replace(/\/$/,'');
+const output = path.join(__dirname,'..','.qa');
+(async()=> {
+  await fs.mkdir(output,{recursive:true});
+  const browser = await chromium.launch({headless:true,executablePath:process.env.BROWSER_PATH});
+  const context = await browser.newContext({viewport:{width:1440,height:1000},locale:'zh-CN',timezoneId:'Asia/Shanghai',reducedMotion:'reduce'});
+  const page=await context.newPage();
+  const errors=[];
+  const failed=[];
+  const checks=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('response',response=>{ if(response.status()>=400) failed.push({url:response.url(),status:response.status()}); });
+  await page.addInitScript(()=>{ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.__copied=text}}); });
+  async function ready(){ await page.waitForFunction(()=> /^\d+ 条/.test(document.querySelector('#result-count')?.textContent || '')); }
+  async function overflow(label){ assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),label); }
+  try {
+    const response=await page.goto(base+'/',{waitUntil:'networkidle',timeout:45000});
+    assert.equal(response.status(),200);
+    await ready();
+    assert.equal(await page.locator('h1').count(),1);
+    assert.equal(await page.locator('link[rel="canonical"]').getAttribute('href'),'https://newai.vc.ci/');
+    assert(await page.locator('.lead-image img').evaluate(image=>image.complete&&image.naturalWidth>0));
+    const links=await page.locator('.featured h2 a, #feed-list h3 a').evaluateAll(links=>links.map(link=>link.getAttribute('href')));
+    assert.equal(new Set(links).size,links.length);
+    for(const width of [320,390,768,1440]) { await page.setViewportSize({width,height:900}); await overflow(`Home ${width}`); }
+    await page.setViewportSize({width:1440,height:1000});
+    await page.screenshot({path:path.join(output,'desktop.png')});
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:path.join(output,'mobile.png')});
+    checks.push('Independent branding, canonical URL, local images, unique stories, and four responsive widths');
+    for(const category of ['automotive','digital','research','technology']) {
+      await page.locator(`.filter[data-category="${category}"]`).click();
+      await ready();
+      assert.equal(await page.locator('.filter.active').getAttribute('data-category'),category);
+      assert(await page.locator('#featured').isHidden());
+      assert(await page.locator('#feed-list .news-row').count()>0);
+      assert(await page.locator('#feed-list .category-tag').evaluateAll((links,key)=>links.every(link=>new URL(link.href).searchParams.get('category')===key),category));
+      await overflow(`Category ${category}`);
+    }
+    checks.push('Cars, digital devices, AI research, and science filters');
+    await page.locator('#clear').click(); await ready();
+    await page.locator('#more').click(); await ready();
+    assert.equal(await page.locator('#feed-list .news-row').count(),36);
+    await page.locator('#query').fill('zzzz-no-result-582113');
+    await page.locator('#empty').waitFor({state:'visible'});
+    await page.locator('#reset').click(); await ready();
+    await page.locator('#language').selectOption('zh'); await ready();
+    assert.equal(await page.locator('#feed-list .language').count(),0);
+    await page.locator('#clear').click(); await ready();
+    const slug=await page.locator('#feed-list [data-save]').first().getAttribute('data-save');
+    await page.locator('#feed-list [data-save]').first().click();
+    await page.locator('.saved-nav').click(); await ready();
+    assert.equal(await page.locator('#feed-list .news-row').count(),1);
+    await page.reload({waitUntil:'networkidle'}); await ready();
+    assert.equal(await page.locator('#feed-list [data-save]').first().getAttribute('data-save'),slug);
+    await page.locator('#feed-list [data-save]').click();
+    await page.locator('#empty').waitFor({state:'visible'});
+    checks.push('Search, no-results reset, language filter, pagination, and persistent reading list');
+    await page.locator('#theme').click();
+    assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+    await page.reload({waitUntil:'networkidle'}); await ready();
+    assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+    await page.locator('#theme').click();
+    await page.locator('#reset').click(); await ready();
+    await page.locator('[data-copy$="/rss.xml"]').click();
+    assert.equal(await page.evaluate(()=>window.__copied),'https://newai.vc.ci/rss.xml');
+    const article=await page.locator('#feed-list h3 a').first().getAttribute('href');
+    await page.goto(base+article,{waitUntil:'networkidle'});
+    assert.equal(await page.locator('h1').count(),1);
+    assert(await page.locator('.original-link').isVisible());
+    assert(await page.locator('.original-link').evaluate(link=>link.getBoundingClientRect().top<innerHeight));
+    await page.locator('[data-copy]').click();
+    assert.equal(await page.evaluate(()=>window.__copied),'https://newai.vc.ci'+article);
+    await overflow('Article mobile');
+    await page.screenshot({path:path.join(output,'article-mobile.png')});
+    await page.goto(base+'/sources/',{waitUntil:'networkidle'});
+    assert.equal(await page.locator('.source-card').count(),16);
+    await overflow('Sources mobile');
+    const feed=await context.request.get(base+'/rss.xml');
+    assert.equal(feed.status(),200); assert((await feed.text()).includes('<source '));
+    const sitemap=await context.request.get(base+'/sitemap.xml'); assert.equal(sitemap.status(),200);
+    checks.push('Theme persistence, RSS copy, article links and attribution, source directory, and discovery files');
+    assert.deepEqual(errors,[]); assert.deepEqual(failed,[]);
+    const report={base,checks,errors,failed,checkedAt:new Date().toISOString()};
+    await fs.writeFile(path.join(output,'verification.json'),JSON.stringify(report,null,2));
+    console.log(JSON.stringify(report,null,2));
+  } finally { await browser.close(); }
+})().catch(error=>{console.error(error);process.exitCode=1;});

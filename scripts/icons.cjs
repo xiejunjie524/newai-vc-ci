@@ -1,0 +1,11 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const lucide = require('lucide');
+const icons = {search:'Search',bookmark:'Bookmark',rss:'Rss','sun-moon':'SunMoon','arrow-right':'ArrowRight','arrow-up-right':'ArrowUpRight',copy:'Copy',x:'X',plus:'Plus','chevron-right':'ChevronRight','share-2':'Share2',link:'Link'};
+const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('"','&quot;');
+const symbols=Object.entries(icons).map(([id,name])=>`<symbol id="${id}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${lucide[name].map(([tag,attrs])=>`<${tag} ${Object.entries(attrs).map(([k,v])=>`${k}="${escape(v)}"`).join(' ')}/>`).join('')}</symbol>`).join('');
+const directory=path.join(__dirname,'..','static');
+fs.writeFileSync(path.join(directory,'icons.svg'),`<svg xmlns="http://www.w3.org/2000/svg">${symbols}</svg>`);
+fs.writeFileSync(path.join(directory,'favicon.svg'),'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="6" fill="#d4373f"/><path d="M12 35V13h5l14 22h5V13h-5v14L21 13h-4v22z" fill="white"/></svg>');
+fs.copyFileSync(path.join(path.dirname(require.resolve('lucide/package.json')),'LICENSE'),path.join(directory,'lucide-LICENSE.txt'));
+console.log(`Built ${Object.keys(icons).length} Lucide symbols`);
